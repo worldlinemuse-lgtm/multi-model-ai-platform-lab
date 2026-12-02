@@ -472,7 +472,7 @@ def check_agent_bridge(p):
     p.locator('#agent-mode').check()
     def c1(b):
         names=sorted(t['function']['name'] for t in b['tools'])
-        assert names==['list_files','propose_edit','read_file','run_javascript','run_python'],names
+        assert names==['install_extension','list_files','propose_edit','read_file','run_javascript','run_python'],names
         assert b['tool_choice']=='auto'
         assert 'Multi-Model Studio' in b['messages'][0]['content']
     fake.script.append((c1,{'content':None,'tool_calls':[agent_call('c1','run_javascript',{'code':"let s=0;for(let i=1;i<=100;i++)s+=i;setTimeout(()=>console.log('sum',s),20);"})]}))
