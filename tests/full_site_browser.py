@@ -43,7 +43,7 @@ def setup_vault(p):
     p.locator('#save-key').click()
     p.wait_for_function("document.querySelector('#vault-items').textContent.includes('GroqCloud')",timeout=15000)
 def check_navigation(p):
-    for name in ['overview','workspace','chat','workflows','knowledge','datalab','media','providers','vault','usage','capabilities','settings']:
+    for name in ['overview','workspace','chat','workflows','knowledge','datalab','media','providers','vault','usage','capabilities','extensions','settings']:
         screen(p,name)
         verify(p.locator('#current-view-label').inner_text().strip(),'Current-view label missing')
     screen(p,'overview')
@@ -1006,6 +1006,29 @@ def check_capabilities(p):
     p.locator('#capability-refresh').click()
     p.wait_for_function("() => document.querySelector('#capability-refresh').disabled === false",polling=100,timeout=12000)
     verify(p.locator('#capability-live-list .capability-row').count()>=10,'P30 refreshed feature probes missing')
+def check_extensions(p):
+    screen(p,'extensions')
+    verify('No extensions installed' in p.locator('#extension-list').inner_text(),'Extensions ledger empty state missing')
+    verify('0 installed' in p.locator('#extension-count').inner_text(),'Extensions count missing')
+    verify('Agent installs: OFF' in p.locator('#extension-install-status').inner_text(),'Install toggle must default OFF in the ledger')
+    verify(p.locator('#extension-repo-url').is_visible(),'Operator install form missing')
+    verify(p.locator('#extension-install').is_enabled(),'Install button missing')
+    # A bad repo link fails cleanly: toast names the failure, nothing is recorded.
+    p.locator('#extension-repo-url').fill('https://github.com/acme/no-such-repo')
+    p.locator('#extension-install').click()
+    p.wait_for_function("document.querySelector('#toast').textContent.includes('Install failed')",timeout=20000)
+    verify('No extensions installed' in p.locator('#extension-list').inner_text(),'Failed install must not record an extension')
+    # The permission toggle lives next to the agent auto-approve toggle in Model chat.
+    screen(p,'chat')
+    verify(p.locator('#agent-install-toggle').is_visible(),'Agent install toggle missing from Model chat')
+    verify(not p.locator('#agent-install-toggle').is_checked(),'Agent install toggle must default unchecked')
+    p.locator('#agent-install-toggle').check()
+    p.wait_for_function("document.querySelector('#toast').textContent.includes('Agent extension installs allowed')",timeout=10000)
+    screen(p,'extensions')
+    verify('Agent installs: ON' in p.locator('#extension-install-status').inner_text(),'Ledger must reflect the install toggle ON')
+    screen(p,'chat')
+    p.locator('#agent-install-toggle').uncheck()
+    p.wait_for_function("document.querySelector('#toast').textContent.includes('Agent extension installs off')",timeout=10000)
 def check_q27_local_webgpu_readiness(p):
     screen(p,'capabilities')
     verify('Not checked' in p.locator('#ondevice-probe-result').inner_text(),'Q27 must be user-triggered')
@@ -1737,6 +1760,7 @@ CASES=[
  ('Canvas media adjustments, PNG and speech controls',check_media),
  ('Preferences, backup, restore rejection, persisted settings and reset',check_settings),
  ('Capability inventory truth labels',check_capabilities),
+ ('Extension registry ledger, operator install failure, and install toggle',check_extensions),
  ('Q27 local WebGPU adapter readiness without inference',check_q27_local_webgpu_readiness),
  ('Mobile navigation interactions',check_mobile),
 ]

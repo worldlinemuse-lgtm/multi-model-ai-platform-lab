@@ -13,7 +13,7 @@ import traceback
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-SECTIONS = ['overview','workspace','chat','workflows','knowledge','datalab','media','providers','vault','usage','capabilities','settings']
+SECTIONS = ['overview','workspace','chat','workflows','knowledge','datalab','media','providers','vault','usage','capabilities','extensions','settings']
 FAKE_KEY = 'synthetic-test-key-never-a-real-credential'
 FAKE_PASSPHRASE = 'synthetic-test-passphrase-17'
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xZkAAAAASUVORK5CYII=')

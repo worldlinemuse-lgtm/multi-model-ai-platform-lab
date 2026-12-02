@@ -18,7 +18,7 @@ import {knowledgePage} from './knowledge-pages.js';
 import {retrieveLocalEvidence,formatLocalEvidence} from './local-evidence.js';
 import {readKnowledgeDocument} from './knowledge-documents.js';
 import {readBrowserCapabilities} from './capability-probes.js';
-import {resolveCapability} from './extensions.js';
+import {resolveCapability,listExtensions,removeExtension,setExtensionEnabled,installExtension} from './extensions.js';
 import {probeWebGPUReadiness} from './ondevice-readiness.js';
 import {renderTelemetry} from './telemetry-view.js';
 import {otelDiagnosticsText} from './otel-workshop.js';
@@ -192,11 +192,73 @@ export function createWorkbench(ctx){
  }
  async function renderWorkshopMetrics(){const snap=ctx.metrics.summary(),host=$('workshop-metrics-summary'),recent=$('workshop-metrics-events');$('workshop-metrics-enabled').checked=snap.enabled;const rows=snap.byOperation.filter(item=>item.total);host.textContent=rows.length?rows.map(item=>item.op+': '+item.total+' observed / '+item.errors+' error / '+item.timeouts+' timeout / '+item.cancelled+' stopped · p95 '+(item.p95Ms===null?'n/a':item.p95Ms+' ms')).join('\n'):'No workshop operations observed in this browser session.';recent.textContent=snap.recent.map(item=>item.op+' · '+item.outcome+' · '+item.reason+' · '+(item.durationMs===null?'n/a':item.durationMs+'ms')).join('\n')||'No events recorded.';const otelHost=$('otel-diagnostics');if(otelHost)otelHost.textContent=await otelDiagnosticsText(ctx.metrics);}
  function renderCapabilities(){const host=clearNode($('capability-list'));for(const [code,title,status,description]of CAPABILITIES){const row=make('article','capability-row');row.append(make('span','',status==='local'?'✓':status==='conditional'?'◇':'○'));const details=make('div');details.append(make('b','',`${code} · ${title}`),make('small','',description));if(status==='partial'||status==='planned'){const provider=resolveCapability(state(),code);if(provider)details.append(make('small','provided-by','Provided by '+provider.id));}row.append(details,make('span','tag '+(status==='local'?'good':status==='conditional'?'pending':'muted'),({local:'LOCAL',conditional:'EXTERNAL',partial:'PARTIAL',planned:'PLANNED'})[status]));host.append(row);}refreshLocalCapabilities();renderWorkshopMetrics();}
+ // Extension orchestrator S4 — the always-visible timestamped ledger.
+ // The registry is the current truth (state.extensions, persisted via the
+ // entity store); every change below also writes an audit entry, so the
+ // history is in Usage & audit too. Enabling/disabling/removing unroutes
+ // the extension's capabilities at once (resolveCapability reads the live
+ // registry), so the Capabilities view is re-rendered with every change.
+ function renderExtensions(){
+  const allowed=!!state().preferences.agentMayInstallExtensions;
+  $('extension-install-status').textContent=allowed
+   ?'Agent installs: ON — the model may install extensions without asking. Revoking never uninstalls anything.'
+   :'Agent installs: OFF — the model asks before each install. Change this in Model chat, next to "Auto-approve sandbox runs".';
+  const list=listExtensions(state());
+  $('extension-count').textContent=list.length+(list.length===1?' installed':' installed');
+  const host=clearNode($('extension-list'));
+  if(!list.length){host.append(make('p','hint-line','No extensions installed. Install a repo above, or ask the model to install one — it asks first unless agent installs are allowed.'));return;}
+  for(const entry of list){
+   const row=make('article','capability-row extension-row');
+   const details=make('div','extension-details');
+   details.append(make('b','',entry.id),make('small','',`${entry.repo} · commit ${entry.commit.slice(0,7)}`),make('small','',`Provides: ${entry.provides.join(', ')}`),make('small','',`Installed by ${entry.installedBy} · ${formatTime(entry.installedAt)}`));
+   const controls=make('div','extension-controls');
+   const toggle=make('label','small-toggle');
+   const box=make('input');box.type='checkbox';box.checked=!!entry.enabled;box.setAttribute('aria-label','Enable extension '+entry.id);
+   toggle.append(box,make('span','','Enabled'));
+   box.addEventListener('change',()=>{
+    try{
+     setExtensionEnabled(state(),entry.id,box.checked);
+     ctx.audit(box.checked?'extension-enable':'extension-disable','extensions',box.checked?'enabled':'disabled');
+     ctx.saveSoon();renderExtensions();renderCapabilities();
+     ctx.toast(`Extension ${entry.id} ${box.checked?'enabled':'disabled'}.`);
+    }catch(e){box.checked=!box.checked;ctx.toast(errorText(e),true);}
+   });
+   const remove=make('button','button danger small','Remove');remove.type='button';
+   remove.addEventListener('click',()=>{
+    if(!confirm(`Remove extension ${entry.id} (${entry.repo})? Its capabilities revert to planned/partial at once.`))return;
+    try{
+     removeExtension(state(),entry.id);
+     ctx.audit('extension-remove','extensions','removed');
+     ctx.saveSoon();renderExtensions();renderCapabilities();
+     ctx.toast(`Extension ${entry.id} removed.`);
+    }catch(e){ctx.toast(errorText(e),true);}
+   });
+   controls.append(toggle,remove);
+   row.append(make('span','','▣'),details,controls);
+   host.append(row);
+  }
+ }
+ // Operator install entry point (S2 built installExtension; S4 wires the
+ // form). The install pins the repo's head commit and validates the
+ // manifest before anything is recorded; failures leave no trace.
+ async function installExtensionFromView(){
+  const url=$('extension-repo-url').value.trim();
+  if(!url)return ctx.toast('Enter a public GitHub repo link first.',true);
+  const button=$('extension-install');button.disabled=true;
+  try{
+   const entry=await installExtension(state(),{repoUrl:url,installedBy:'operator',fetchImpl:ctx.fetchImpl,audit:ctx.audit});
+   await ctx.saveNow();
+   $('extension-repo-url').value='';
+   renderExtensions();renderCapabilities();
+   ctx.toast(`Extension ${entry.id} installed from ${entry.repo} (commit ${entry.commit.slice(0,7)}).`);
+  }catch(e){ctx.toast('Install failed: '+errorText(e),true);}
+  finally{button.disabled=false;}
+ }
  function renderSettings(){const recovery=ctx.optionalControl('recovery-tools');if(recovery)recovery.hidden=ctx.store.recoveryRaw===null;if(ctx.store.recoveryRaw!==null)$('recovery-description').textContent='Unparseable '+(ctx.store.recoveryKind==='legacy'?'legacy B0.1/B0.2 project':'B0.3 browser state')+' detected. Original data has not been overwritten. Download a raw backup before resetting.';$('accent-select').value=state().preferences.accent;$('compact-toggle').checked=!!state().preferences.compact;$('platform-details').replaceChildren();for(const [k,v]of [['Build',VERSION],['Storage',storageMode()],['Security','Encrypted secrets; no keys in backups'],['Network','Provider requests only on explicit actions'],['GitHub','Public static source'],['Python','Optional Pyodide CDN runtime']]){const row=make('div');row.append(make('span','',k),make('strong','',v));$('platform-details').append(row);}}
  function exportAll(){ctx.tracedExport(()=>ctx.download('multimodel-studio-backup.json',JSON.stringify(state(),null,2)));}
  async function importAll(file){if(!file||file.size>12_000_000)return ctx.toast('Backup file exceeds limit.',true);const span=ctx.metrics.begin('project-import');try{const value=JSON.parse(await file.text());if(!validateState(value))throw Error('Invalid or unsupported backup');if(!confirm('Replace ALL local projects, chat, notes, and audit with this backup? Encrypted key vault remains untouched.')){ctx.metrics.finish(span,'cancelled','user-stop');return;}await ctx.replaceWorkspace(value);ctx.metrics.finish(span,'ok');ctx.toast('Workspace restored and saved.');}catch(e){ctx.metrics.finish(span,'error','invalid-input');ctx.toast('Restore failed: '+errorText(e),true);}}
- function renderAll(){ctx.getLabs()?.refreshSavedDatasets();ctx.renderFiles();ctx.routeChoices();ctx.renderProviders();ctx.renderVault();ctx.renderChat();renderAudit();renderWorkflows();renderKnowledge();ctx.renderStats();renderSettings();renderCapabilities();}
- const ACTIVITY_GROUPS=[['overview','workspace','chat','workflows','knowledge','datalab','media'],['providers','vault','usage','telemetry','capabilities','settings']];
+ function renderAll(){ctx.getLabs()?.refreshSavedDatasets();ctx.renderFiles();ctx.routeChoices();ctx.renderProviders();ctx.renderVault();ctx.renderChat();renderAudit();renderWorkflows();renderKnowledge();ctx.renderStats();renderSettings();renderCapabilities();renderExtensions();}
+ const ACTIVITY_GROUPS=[['overview','workspace','chat','workflows','knowledge','datalab','media'],['providers','vault','usage','telemetry','capabilities','extensions','settings']];
  function buildActivityBar(){const bar=$('activity-bar');if(!bar||bar.dataset.built)return;bar.dataset.built='1';
  ACTIVITY_GROUPS.forEach((group,gi)=>{if(gi>0){const sep=document.createElement('div');sep.className='activity-sep';bar.append(sep);}
  for(const id of group){const navBtn=document.querySelector('.nav-item[data-view="'+id+'"]');const icon=navBtn?.querySelector('.nav-icon')?.textContent||'◈';const label=VIEWS[id]||id;
@@ -268,5 +330,5 @@ export function createWorkbench(ctx){
   ctx.selectView('chat');
  }
  function exportKnowledge(){ctx.download('mm-knowledge.json',exportNoteArchive(state().notes));}
- return {renderAudit,flowStages,renderFlowGraph,workflowText,renderWorkflows,workflowResumable,runWorkflowCheckpoint,executeWorkflow,resumeWorkflow,knowledgeItems,resolveActiveKnowledge,previewLocalEvidence,insertLocalEvidence,renderKnowledge,cancelNoteEdit,beginNoteEdit,showDuplicateNotes,submitKnowledge,importKnowledge,refreshLocalCapabilities,runOndeviceReadiness,renderWorkshopMetrics,renderCapabilities,renderSettings,exportAll,importAll,renderAll,buildActivityBar,syncActivityBar,commandDialog,refreshOfflineCache,stopWorkflow,resetKnowledgeSearch,changeKnowledgePage,deleteActiveNote,sendActiveNoteToChat,exportKnowledge,clearActiveNote};
+ return {renderAudit,flowStages,renderFlowGraph,workflowText,renderWorkflows,workflowResumable,runWorkflowCheckpoint,executeWorkflow,resumeWorkflow,knowledgeItems,resolveActiveKnowledge,previewLocalEvidence,insertLocalEvidence,renderKnowledge,cancelNoteEdit,beginNoteEdit,showDuplicateNotes,submitKnowledge,importKnowledge,refreshLocalCapabilities,runOndeviceReadiness,renderWorkshopMetrics,renderCapabilities,renderExtensions,installExtensionFromView,renderSettings,exportAll,importAll,renderAll,buildActivityBar,syncActivityBar,commandDialog,refreshOfflineCache,stopWorkflow,resetKnowledgeSearch,changeKnowledgePage,deleteActiveNote,sendActiveNoteToChat,exportKnowledge,clearActiveNote};
 }
