@@ -96,6 +96,18 @@ export function extensionsOf(state){return Array.isArray(state?.extensions)?stat
 export function listExtensions(state){return extensionsOf(state).map(e=>({...e,provides:[...e.provides]}));}
 export function getExtension(state,id){return extensionsOf(state).find(e=>e.id===id)||null;}
 
+/* --- Routing (S3) -------------------------------------------------------- */
+
+// Returns the enabled extension that provides a capability, else null.
+// Disabling or removing an extension unroutes its capabilities at once:
+// there is no cached routing table, only this live read of the registry.
+// The returned entry is a copy, so callers cannot mutate the registry.
+export function resolveCapability(state,capId){
+ if(typeof capId!=='string')return null;
+ const found=extensionsOf(state).find(e=>e.enabled&&e.provides.includes(capId));
+ return found?{...found,provides:[...found.provides]}:null;
+}
+
 export function addExtension(state,entry){
  const errors=validateExtensionEntry(entry);
  if(errors.length)throw Error('Invalid extension entry: '+errors.join('; '));

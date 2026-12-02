@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {freshState,validateState} from '../src/core.js';
-import {EXTENSION_MANIFEST_FILE,MAX_EXTENSIONS,validateManifest,parseManifest,validateExtensionEntry,extensionsOf,listExtensions,getExtension,addExtension,removeExtension,setExtensionEnabled,previewExtensionInstall,applyExtensionInstall,installExtension} from '../src/extensions.js';
+import {EXTENSION_MANIFEST_FILE,MAX_EXTENSIONS,validateManifest,parseManifest,validateExtensionEntry,extensionsOf,listExtensions,getExtension,addExtension,removeExtension,setExtensionEnabled,resolveCapability,previewExtensionInstall,applyExtensionInstall,installExtension} from '../src/extensions.js';
 import {toolByName,needsApproval} from '../src/agent-tools.js';
 
 const SHA1='a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
@@ -78,6 +78,39 @@ test('extensions registry: legacy states without the list behave as empty',()=>{
  assert.deepEqual(extensionsOf({}),[]);
  assert.deepEqual(listExtensions({}),[]);
  assert.equal(getExtension({},'x'),null);
+});
+
+// --- Routing (S3) ---
+test('extensions routing: resolveCapability returns the enabled provider, else null',()=>{
+ const s=stateWith();
+ assert.equal(resolveCapability(s,'E12'),null,'uncovered capability routes nowhere');
+ assert.equal(resolveCapability({},'E12'),null,'a state without a registry routes nowhere');
+ assert.equal(resolveCapability(s,'E99'),null,'unknown capability id routes nowhere');
+ assert.equal(resolveCapability(s,42),null,'non-string capability id routes nowhere');
+ addExtension(s,goodEntry);
+ const found=resolveCapability(s,'E12');
+ assert.equal(found?.id,'web-search');
+ assert.equal(found?.repo,'acme/search-ext');
+ assert.deepEqual(found?.provides,['E12']);
+ assert.equal(resolveCapability(s,'E13'),null,'an installed extension does not cover capabilities it does not provide');
+ found.enabled=false;found.provides.push('E13');
+ assert.equal(getExtension(s,'web-search').enabled,true,'mutating the resolved copy must not touch the registry');
+ assert.equal(getExtension(s,'web-search').provides.length,1);
+ setExtensionEnabled(s,'web-search',false);
+ assert.equal(resolveCapability(s,'E12'),null,'a disabled extension unroutes at once');
+ setExtensionEnabled(s,'web-search',true);
+ assert.equal(resolveCapability(s,'E12')?.id,'web-search','re-enabling re-routes');
+ removeExtension(s,'web-search');
+ assert.equal(resolveCapability(s,'E12'),null,'a removed extension unroutes at once');
+});
+test('extensions routing: the first enabled provider wins when several cover a capability',()=>{
+ const s=stateWith();
+ const first={...goodEntry,id:'first-search',repo:'acme/first'};
+ const second={...goodEntry,id:'second-search',repo:'acme/second',commit:SHA2};
+ addExtension(s,first);addExtension(s,second);
+ assert.equal(resolveCapability(s,'E12')?.id,'first-search');
+ setExtensionEnabled(s,'first-search',false);
+ assert.equal(resolveCapability(s,'E12')?.id,'second-search','a disabled first provider falls through to the next enabled one');
 });
 
 // --- State integration (S1) ---

@@ -171,3 +171,28 @@ test('workbench: resumeWorkflow reports when nothing is resumable', async () => 
   await w.resumeWorkflow();
   assert.match(toasts.at(-1), /No paused workflow/);
 });
+
+test('workbench: renderCapabilities marks covered planned rows "Provided by <id>"', () => {
+  const {ctx, state} = fakeCtx();
+  const w = createWorkbench(ctx);
+  const entry = {id: 'web-search', repo: 'acme/search-ext', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', provides: ['E12'], installedBy: 'operator', installedAt: '2026-12-02T12:00:00.000Z', enabled: true};
+  state.extensions = [entry];
+  w.renderCapabilities();
+  const text = textOf($('capability-list'));
+  assert.match(text, /E12 · External research/);
+  assert.match(text, /Provided by web-search/);
+  const rows = $('capability-list').children;
+  const b01 = rows.find((row) => textOf(row).includes('B01 · Conversation threads'));
+  assert.ok(b01, 'B01 row renders');
+  assert.doesNotMatch(textOf(b01), /Provided by/, 'a local row is never marked');
+  const e12 = rows.find((row) => textOf(row).includes('E12 · External research'));
+  assert.ok(e12, 'E12 row renders');
+  assert.match(textOf(e12), /Provided by web-search/, 'the marker sits on the covered row itself');
+  entry.enabled = false;
+  w.renderCapabilities();
+  assert.doesNotMatch(textOf($('capability-list')), /Provided by web-search/, 'disabling the extension removes the marker at once');
+  entry.enabled = true;
+  state.extensions = [];
+  w.renderCapabilities();
+  assert.doesNotMatch(textOf($('capability-list')), /Provided by/, 'removing the extension removes the marker at once');
+});
