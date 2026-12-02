@@ -1,12 +1,16 @@
 /* Browser executors for the agent tools (local Simone bridge, 2026-11-13).
  * Every action goes through an existing lab boundary: RuntimeRunner (opaque-origin sandbox frame +
  * Worker, run time limit) for code, and the Q04 prepareTextEdit/applyTextEdit review path for edits.
- * Nothing here touches the vault, the network or GitHub. */
+ * Nothing here touches the vault or the shell. Installs are the one
+ * network action an agent tool may take: a read-only fetch of a public
+ * GitHub repo at a pinned commit, gated by the install permission
+ * (agentMayInstallExtensions) and recorded in the Extensions registry. */
 import {RuntimeRunner} from './sandbox.js';
 import {safeName,safeFiles,now} from './core.js';
 import {prepareTextEdit,applyTextEdit} from './review-edits.js';
 import {lineDiff} from './snapshot-diff.js';
 import {MAX_TOOL_RESULT_CHARS} from './agent-tools.js';
+import {previewExtensionInstall,applyExtensionInstall,installExtension} from './extensions.js';
 
 export const AGENT_RUN_LIMITS=Object.freeze({javascript:10000,python:120000});
 const MAX_READ_CHARS=MAX_TOOL_RESULT_CHARS-400;
@@ -32,6 +36,7 @@ export function runInSandbox(code,lang,{host=document.body,limitMs=AGENT_RUN_LIM
 
 export function createAgentExecutor(ctx){
  const proposals=new Map();
+ const installPreviews=new Map();
  function previewEdit(callId,{name,content}){
   const p=ctx.project();
   if(!safeName(name))throw Error('Unsafe project path.');
@@ -46,6 +51,15 @@ export function createAgentExecutor(ctx){
   if(diff.status!=='ok')throw Error('New file preview cannot be shown within safe bounds: '+diff.text);
   proposals.set(callId,{kind:'create',name,content,before:JSON.stringify(p.files),projectId:p.id});
   return {name,created:true,preview:diff.text,added:diff.added,removed:0};
+ }
+ // Install preview (shown in the approval box): repo + pinned commit +
+ // manifest, fetched read-only. The preview pins the commit, so the
+ // apply step installs exactly what was reviewed — the repo cannot move
+ // under the approval.
+ async function previewInstall(callId,{repo}){
+  const preview=await previewExtensionInstall(repo,{fetchImpl:ctx.fetchImpl??fetch});
+  installPreviews.set(callId,{kind:'install',preview});
+  return preview;
  }
  async function execute({call,tool,args,signal}){
   const p=ctx.project();
@@ -77,8 +91,17 @@ export function createAgentExecutor(ctx){
     ctx.audit('agent-edit',ctx.route?.()||'agent','applied',null);
     return {applied:true,name:args.name,created:pending.kind==='create',chars:args.content.length};
    }
+   case 'install_extension':{
+    const pending=installPreviews.get(call.id);installPreviews.delete(call.id);
+    const state=ctx.getState();
+    let entry;
+    if(pending)entry=applyExtensionInstall(state,pending.preview,{installedBy:'agent',audit:ctx.audit});
+    else entry=await installExtension(state,{repoUrl:args.repo,installedBy:'agent',fetchImpl:ctx.fetchImpl??fetch,audit:ctx.audit});
+    await ctx.saveNow();
+    return {installed:true,id:entry.id,repo:entry.repo,commit:entry.commit,provides:entry.provides};
+   }
    default:throw Error('No executor for '+tool.name);
   }
  }
- return {execute,previewEdit,discard:id=>proposals.delete(id)};
+ return {execute,previewEdit,previewInstall,discard:id=>{proposals.delete(id);installPreviews.delete(id);}};
 }

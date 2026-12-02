@@ -13,7 +13,8 @@ export const AGENT_TOOLS=Object.freeze([
  {name:'read_file',risk:'read',description:'Read one text file from the active lab project. Long files are truncated.',parameters:{type:'object',properties:{name:file},required:['name'],additionalProperties:false}},
  {name:'run_javascript',risk:'execute',description:'Run JavaScript in an isolated browser Worker with no network, DOM or storage. console.log output is returned. Top-level await works, pending timers are awaited, crypto.subtle is available. Time limit about 10 seconds.',parameters:{type:'object',properties:{code:{type:'string',description:'JavaScript source to run',maxLength:20000}},required:['code'],additionalProperties:false}},
  {name:'run_python',risk:'execute',description:'Run Python 3 (Pyodide/WebAssembly) in an isolated Worker. print() output and the value of the last expression are returned. Standard library only, no network. First use downloads the runtime. Time limit about 120 seconds.',parameters:{type:'object',properties:{code:{type:'string',description:'Python source to run',maxLength:20000}},required:['code'],additionalProperties:false}},
- {name:'propose_edit',risk:'write',description:'Propose replacing (or creating) a project text file with new full content. The user reviews the diff and must approve; it is never applied automatically.',parameters:{type:'object',properties:{name:file,content:{type:'string',description:'Complete new file content',maxLength:200000}},required:['name','content'],additionalProperties:false}}
+ {name:'propose_edit',risk:'write',description:'Propose replacing (or creating) a project text file with new full content. The user reviews the diff and must approve; it is never applied automatically.',parameters:{type:'object',properties:{name:file,content:{type:'string',description:'Complete new file content',maxLength:200000}},required:['name','content'],additionalProperties:false}},
+ {name:'install_extension',risk:'install',description:'Install a small public GitHub repo as a lab extension (pinned to its exact commit). Use it only when the lab is missing a capability a small repo could provide, and say which capability it fills. The install is recorded in the Extensions registry with the repo, pinned commit and installer.',parameters:{type:'object',properties:{repo:{type:'string',description:'Public GitHub repo link, for example https://github.com/owner/repo',maxLength:500}},required:['repo'],additionalProperties:false}}
 ]);
 
 export function toolByName(name){return AGENT_TOOLS.find(t=>t.name===name)||null;}
@@ -48,12 +49,16 @@ export function validateToolArguments(tool,args){
  return errors;
 }
 
-/* Approval policy. Writes ALWAYS need a person. Reads and sandbox runs can be pre-approved for a session. */
-export const DEFAULT_TOOL_POLICY=Object.freeze({autoRead:true,autoExecute:false});
+/* Approval policy. Writes ALWAYS need a person. Reads and sandbox runs can be pre-approved for a session.
+ * Installs need a person unless the operator has switched on
+ * agentMayInstallExtensions (default off, revocable, never uninstalls);
+ * the install is logged in the Extensions registry either way. */
+export const DEFAULT_TOOL_POLICY=Object.freeze({autoRead:true,autoExecute:false,mayInstallExtensions:false});
 export function needsApproval(tool,policy=DEFAULT_TOOL_POLICY){
  if(tool.risk==='write')return true;
  if(tool.risk==='read')return !policy.autoRead;
  if(tool.risk==='execute')return !policy.autoExecute;
+ if(tool.risk==='install')return !policy.mayInstallExtensions;
  return true;
 }
 

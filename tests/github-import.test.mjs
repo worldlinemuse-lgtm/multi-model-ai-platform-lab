@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {parseGitHubRepoUrl,stripTopLevelFolder,pickEntryFile,filterGitHubTreeEntries,fetchGitHubRepo} from '../src/github-import.js';
+import {parseGitHubRepoUrl,stripTopLevelFolder,pickEntryFile,filterGitHubTreeEntries,fetchGitHubRepo,resolveCommitSha,fetchRepoDefaultBranch,fetchGitHubTree,fetchGitHubRawText} from '../src/github-import.js';
 
 // --- URL parsing ---
 test('GitHub URL: plain repo link parses to owner/repo, no branch',()=>{
@@ -118,4 +118,68 @@ test('fetchGitHubRepo: over-cap and bad-signature media are refused at import wi
  assert.deepEqual(Object.keys(out.binaryAssets),[]);
  assert.ok(out.skipped.some(s=>s.path==='big.png'&&/400 KB/.test(s.reason)),'over-cap image must be refused with a reason');
  assert.ok(out.skipped.some(s=>s.path==='fake.png'&&/signature/.test(s.reason)),'bad-signature image must be refused with a reason');
+});
+
+// --- commit-SHA pinning (extension orchestrator S2) ---
+const SHA1='a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0';
+test('resolveCommitSha: a branch name resolves to its head commit; a 40-hex SHA passes through without a call',async()=>{
+ const fetchImpl=stubFetch({'https://api.github.com/repos/acme/widgets/commits/main':{status:200,json:{sha:SHA1}}});
+ assert.equal(await resolveCommitSha(fetchImpl,'acme','widgets','main'),SHA1);
+ const never=async()=>{throw Error('must not fetch for a SHA pin');};
+ assert.equal(await resolveCommitSha(never,'acme','widgets',SHA1),SHA1);
+ assert.equal(await resolveCommitSha(never,'acme','widgets',SHA1.toUpperCase()),SHA1);
+});
+test('resolveCommitSha: an unknown branch and a commit-less reply are refused in plain language',async()=>{
+ const missing=stubFetch({'https://api.github.com/repos/acme/widgets/commits/nope':{status:404,json:{message:'Not Found'}}});
+ await assert.rejects(()=>resolveCommitSha(missing,'acme','widgets','nope'),/branch or commit/);
+ const empty=stubFetch({'https://api.github.com/repos/acme/widgets/commits/main':{status:200,json:{}}});
+ await assert.rejects(()=>resolveCommitSha(empty,'acme','widgets','main'),/did not return a commit/);
+});
+test('fetchGitHubRepo with ref: a branch ref is pinned, and tree + raw files come from the SHA',async()=>{
+ const fetchImpl=stubFetch({
+  'https://api.github.com/repos/acme/widgets/commits/main':{status:200,json:{sha:SHA1}},
+  [`https://api.github.com/repos/acme/widgets/git/trees/${SHA1}?recursive=1`]:{status:200,json:treeBody([['index.html',40],['app.js',30]])},
+  [`https://raw.githubusercontent.com/acme/widgets/${SHA1}/index.html`]:{status:200,text:'<h1>pinned</h1>'},
+  [`https://raw.githubusercontent.com/acme/widgets/${SHA1}/app.js`]:{status:200,text:'console.log(1)'},
+ });
+ const out=await fetchGitHubRepo('https://github.com/acme/widgets',{fetchImpl,ref:'main'});
+ assert.equal(out.commit,SHA1);
+ assert.equal(out.files['index.html'],'<h1>pinned</h1>');
+ assert.equal(out.files['app.js'],'console.log(1)');
+});
+test('fetchGitHubRepo with ref: a SHA ref makes no commits call at all',async()=>{
+ const seen=[];
+ const fetchImpl=async(url)=>{seen.push(String(url));return stubFetch({
+  [`https://api.github.com/repos/acme/widgets/git/trees/${SHA1}?recursive=1`]:{status:200,json:treeBody([['index.html',10]])},
+  [`https://raw.githubusercontent.com/acme/widgets/${SHA1}/index.html`]:{status:200,text:'<h1>ok</h1>'},
+ })(url);};
+ const out=await fetchGitHubRepo('https://github.com/acme/widgets',{fetchImpl,ref:SHA1});
+ assert.equal(out.commit,SHA1);
+ assert.ok(!seen.some(u=>u.includes('/commits/')),'a SHA pin must not call the commits endpoint');
+});
+test('fetchGitHubRepo without ref: the commit is null and the branch path is unchanged',async()=>{
+ const fetchImpl=stubFetch({
+  'https://api.github.com/repos/acme/widgets':{status:200,json:{default_branch:'main'}},
+  'https://api.github.com/repos/acme/widgets/git/trees/main?recursive=1':{status:200,json:treeBody([['index.html',10]])},
+  'https://raw.githubusercontent.com/acme/widgets/main/index.html':{status:200,text:'<h1>ok</h1>'},
+ });
+ const out=await fetchGitHubRepo('https://github.com/acme/widgets',{fetchImpl});
+ assert.equal(out.commit,null);
+ assert.equal(out.files['index.html'],'<h1>ok</h1>');
+});
+test('fetchRepoDefaultBranch / fetchGitHubTree / fetchGitHubRawText: plain-language failures',async()=>{
+ const fetchImpl=stubFetch({
+  'https://api.github.com/repos/acme/widgets':{status:200,json:{default_branch:'main'}},
+  [`https://api.github.com/repos/acme/widgets/git/trees/${SHA1}?recursive=1`]:{status:200,json:treeBody([['a.js',10]])},
+  [`https://raw.githubusercontent.com/acme/widgets/${SHA1}/a.js`]:{status:200,text:'1'},
+ });
+ assert.equal(await fetchRepoDefaultBranch(fetchImpl,'acme','widgets'),'main');
+ assert.equal((await fetchGitHubTree(fetchImpl,'acme','widgets',SHA1)).tree.length,1);
+ assert.equal(await fetchGitHubRawText(fetchImpl,'acme','widgets',SHA1,'a.js'),'1');
+ const missing=stubFetch({'https://api.github.com/repos/acme/nope':{status:404,json:{message:'Not Found'}}});
+ await assert.rejects(()=>fetchRepoDefaultBranch(missing,'acme','nope'),/doesn't exist or isn't public/);
+ const noTree=stubFetch({[`https://api.github.com/repos/acme/widgets/git/trees/${SHA1}?recursive=1`]:{status:404,json:{message:'Not Found'}}});
+ await assert.rejects(()=>fetchGitHubTree(noTree,'acme','widgets',SHA1),/Couldn't find that commit/);
+ const noRaw=stubFetch({[`https://raw.githubusercontent.com/acme/widgets/${SHA1}/gone.js`]:{status:404,text:'Not Found'}});
+ await assert.rejects(()=>fetchGitHubRawText(noRaw,'acme','widgets',SHA1,'gone.js'),/answered 404/);
 });

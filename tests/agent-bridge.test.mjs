@@ -182,3 +182,24 @@ test('provider error exposes retryAfterMs parsed from Groq 429 text', async()=>{
   await assert.rejects(callProvider('groq',cred,[{role:'user',content:'go'}],{tools:toolDefinitions()}),e=>e.httpStatus===429&&e.retryAfterMs===11865);
  }finally{globalThis.fetch=orig;}
 });
+
+// --- install_extension tool (extension orchestrator S2) ---
+test('install_extension is registered with an install risk and a repo argument',()=>{
+ const tool=toolByName('install_extension');
+ assert.ok(tool);
+ assert.equal(tool.risk,'install');
+ assert.deepEqual(toolDefinitions(['install_extension']).length,1);
+ assert.deepEqual(validateToolArguments(tool,{repo:'https://github.com/acme/ext'}),[]);
+ assert.match(validateToolArguments(tool,{}).join(),/missing required argument "repo"/);
+ assert.match(validateToolArguments(tool,{repo:5}).join(),/must be a string/);
+ assert.match(validateToolArguments(tool,{repo:'x'.repeat(501)}).join(),/longer than 500/);
+ assert.match(validateToolArguments(tool,{repo:'https://github.com/acme/ext',branch:'main'}).join(),/unexpected argument "branch"/);
+});
+test('approval policy: installs ask unless agentMayInstallExtensions is on',()=>{
+ const tool=toolByName('install_extension');
+ assert.equal(needsApproval(tool,{mayInstallExtensions:true}),false);
+ assert.equal(needsApproval(tool,{mayInstallExtensions:false}),true);
+ assert.equal(needsApproval(tool),true,'default policy is OFF');
+ assert.equal(needsApproval(toolByName('propose_edit'),{mayInstallExtensions:true}),true);
+ assert.equal(needsApproval(toolByName('read_file'),{autoRead:true,mayInstallExtensions:true}),false);
+});

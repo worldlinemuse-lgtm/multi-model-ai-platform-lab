@@ -10,7 +10,7 @@ import {APP_KEY, clone, cloneFailure, freshState, validateState} from './core.js
 // entity set (records out of sync with the manifest) falls back to
 // `state.v1` instead of loading a mixed workspace.
 export const MANIFEST_KEY = 'state.manifest.v1';
-export const ENTITY_KEYS = ['projects', 'snapshots', 'threads', 'notes', 'audit', 'workflows', 'datasets', 'preferences'];
+export const ENTITY_KEYS = ['projects', 'snapshots', 'threads', 'notes', 'audit', 'workflows', 'datasets', 'preferences', 'extensions'];
 export const entityKey = name => `state.entity.${name}.v1`;
 
 function shapeOf(name, value) {

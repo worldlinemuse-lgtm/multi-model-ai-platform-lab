@@ -54,9 +54,11 @@ export function createChat(ctx){
  // ---- Agent tool bridge (local Simone build, 2026-11-13) ----------------------------------
  // One route, bounded loop (agent-loop.js), allowlisted tools (agent-tools.js), lab executors
  // (agent-executor.js). Reads run without a prompt; sandbox runs ask unless "Auto-approve sandbox
- // runs" is on; file edits ALWAYS show a diff and wait for Approve. Each tool call is shown in the
+ // runs" is on; file edits ALWAYS show a diff and wait for Approve. Extension installs ask
+ // unless the operator has switched on agentMayInstallExtensions (default off); the approval box
+ // shows repo + pinned commit + manifest. Each tool call is shown in the
  // thread, written to the audit log, and kept in a bounded in-memory trace (agentTrace()).
- const executor=createAgentExecutor({project:ctx.project,saveNow:ctx.saveNow,audit:ctx.audit,renderFiles:ctx.renderFiles,route:()=>$('chat-route')?.value});
+ const executor=createAgentExecutor({project:ctx.project,saveNow:ctx.saveNow,audit:ctx.audit,renderFiles:ctx.renderFiles,route:()=>$('chat-route')?.value,getState:ctx.getState});
  const trace=[];let agentState='idle';
  function setAgentStatus(text,stateName){agentState=stateName||agentState;const el=$('agent-status');if(el){el.textContent=text;el.dataset.state=agentState;}}
  function logTrace(entry){trace.push({at:now(),...entry});if(trace.length>200)trace.splice(0,trace.length-200);}
@@ -64,16 +66,23 @@ export function createChat(ctx){
  const short=(v,n=600)=>{let s;try{s=typeof v==='string'?v:JSON.stringify(v);}catch{s=String(v);}return s.length>n?s.slice(0,n)+'…':s;};
  function agentSystemPrompt(route,cred){return `You are ${cred?.model||'a model'} served through the ${route} route inside Multi-Model Studio, a browser lab. You have tools that act in the lab: ${AGENT_TOOLS.map(x=>x.name).join(', ')}. Use a tool whenever running code or reading project files would make the answer more reliable; never invent results you could compute. Code runs in isolated sandboxes with no network access. Tool results arrive as JSON; if a run fails, read the error, fix the code and try again. The user may deny a tool call; if so, do not repeat it. The lab resends recent turns of this conversation, so you do see prior context. When finished, reply to the user in plain text and base claims about results only on tool output you actually received.`;}
  function askApproval({call,tool,args,signal}){
-  const policy={autoRead:true,autoExecute:!!$('agent-auto-run')?.checked};
+  const policy={autoRead:true,autoExecute:!!$('agent-auto-run')?.checked,mayInstallExtensions:!!state().preferences.agentMayInstallExtensions};
   if(!needsApproval(tool,policy)){logTrace({kind:'approval-decision',tool:tool.name,id:call.id,decision:'auto'});return Promise.resolve(true);}
   let body;
   try{
    if(tool.name==='propose_edit'){const prev=executor.previewEdit(call.id,args);body=`${prev.created?'Create':'Edit'} ${prev.name} (+${prev.added} / -${prev.removed} lines)\n\n${prev.preview}`;}
+   else if(tool.name==='install_extension'){return executor.previewInstall(call.id,args).then(prev=>{
+    body=`Install extension ${prev.manifest.name} (${prev.manifest.id}) v${prev.manifest.version}\nRepo: ${prev.repo}\nCommit: ${prev.commit}\nProvides: ${prev.manifest.provides.join(', ')}\nEntry: ${prev.manifest.entry}\n${prev.manifest.description}`;
+    return showApprovalBox({call,tool,body,signal});
+   },e=>{logTrace({kind:'approval-decision',tool:tool.name,id:call.id,decision:'preview-failed',error:errorText(e)});return Promise.reject(Object.assign(Error('Preview failed: '+errorText(e)),{name:'PreviewError'}));});}
    else body=args.code??short(args,4000);
   }catch(e){logTrace({kind:'approval-decision',tool:tool.name,id:call.id,decision:'preview-failed',error:errorText(e)});return Promise.reject(Object.assign(Error('Preview failed: '+errorText(e)),{name:'PreviewError'}));}
+  return showApprovalBox({call,tool,body,signal});
+ }
+ function showApprovalBox({call,tool,body,signal}){
   const box=$('agent-approval');
   if(!box)return Promise.resolve(false);
-  $('agent-approval-title').textContent=`${tool.name.replace('_',' ')} requested by the model`+(tool.risk==='write'?' — review the diff':'');
+  $('agent-approval-title').textContent=`${tool.name.replace('_',' ')} requested by the model`+(tool.risk==='write'?' — review the diff':tool.risk==='install'?' — review the extension':'');
   $('agent-approval-body').textContent=body.slice(0,20000);
   box.hidden=false;setAgentStatus('Waiting for your approval: '+tool.name,'approval');
   return new Promise(resolve=>{

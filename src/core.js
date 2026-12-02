@@ -82,7 +82,7 @@ export function safeFiles(files){return !!files && typeof files==='object'&&!Arr
 export function starterProject(name='First project'){return {id:uid('project'),name,active:'main.js',updated:now(),files:{'main.js':'// Run with ▶ Run code. This runs in an isolated Web Worker.\nconst message = "Hello from Multi-Model Studio!";\nconsole.log(message);\nconsole.log("2 + 2 =", 2 + 2);','index.html':'<!doctype html>\n<html><head><title>My first preview</title></head><body>\n<h1>Hello from the browser workbench!</h1>\n<p>Edit this file and press Play.</p>\n<button onclick="document.getElementById(\'result\').textContent = \'It works!\'">Test interaction</button>\n<p id="result"></p>\n</body></html>','style.css':'body { font: 16px system-ui; padding: 28px; color: #1d2b43; }\nh1 { color: #4162c6; }\nbutton { background: #4162c6; color: white; border: 0; padding: 10px; border-radius: 8px; }','hello.py':'print("Python is running inside WebAssembly!")\nprint("2 + 2 =", 2 + 2)'}};}
 import {validateSavedDatasets} from './data-tools.js';
 import {validateSavedWorkflowPlan} from './workflow-plan.js';
-export function freshState(){const p=starterProject();const thread={id:uid('thread'),title:'New conversation',created:now(),messages:[]};return {format:APP_KEY,revision:0,projects:[p],activeProjectId:p.id,snapshots:[],threads:[thread],activeThreadId:thread.id,notes:[],audit:[],workflows:[],datasets:[],preferences:{accent:'cyan',compact:false,maxOutputTokens:512,providerPresets:[]},created:now()};}
+export function freshState(){const p=starterProject();const thread={id:uid('thread'),title:'New conversation',created:now(),messages:[]};return {format:APP_KEY,revision:0,projects:[p],activeProjectId:p.id,snapshots:[],threads:[thread],activeThreadId:thread.id,notes:[],audit:[],workflows:[],datasets:[],extensions:[],preferences:{accent:'cyan',compact:false,maxOutputTokens:512,providerPresets:[],agentMayInstallExtensions:false},created:now()};}
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const textField = (v,max=100000) => typeof v === 'string' && v.length <= max;
 const idField = v => textField(v,140) && v.length > 0;
@@ -92,6 +92,9 @@ function validSnapshot(s){return record(s) && idField(s.id) && textField(s.at,80
 function validMessage(m){return record(m) && ['user','assistant','system'].includes(m.role) && textField(m.content,60000) && (m.provider===undefined||textField(m.provider,140)) && (m.model===undefined||textField(m.model,140)) && (m.error===undefined||typeof m.error==='boolean') && (m.agentTool===undefined||typeof m.agentTool==='boolean') && (m.at===undefined||textField(m.at,80));}
 function validThread(t){return record(t) && idField(t.id) && textField(t.title,300) && textField(t.created,80) && Array.isArray(t.messages) && t.messages.length<=150 && t.messages.every(validMessage);}
 function validNote(n){return record(n) && idField(n.id) && textField(n.title,150) && textField(n.content,100000) && textField(n.created,80) && (n.updated===undefined||textField(n.updated,80));}
+// Extension registry entries (extension orchestrator S1). installedAt is
+// any parseable ISO timestamp; provides must name real capability IDs.
+function validExtension(e){return record(e) && textField(e.id,64) && /^[a-z][a-z0-9-]*$/.test(e.id) && textField(e.repo,140) && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(e.repo) && textField(e.commit,40) && /^[0-9a-f]{40}$/.test(e.commit) && Array.isArray(e.provides) && e.provides.length && e.provides.length<=CAPABILITIES.length && e.provides.every(x=>typeof x==='string'&&CAPABILITIES.some(c=>c[0]===x)) && ['agent','operator'].includes(e.installedBy) && textField(e.installedAt,80) && Number.isFinite(Date.parse(e.installedAt)) && typeof e.enabled==='boolean';}
 const validTokens = v => v===null || (Number.isSafeInteger(v) && v>=0);
 function validUsage(u){return u===null || (record(u) && validTokens(u.prompt_tokens) && validTokens(u.completion_tokens) && validTokens(u.total_tokens) && textField(u.source,100));}
 function validAudit(a){return record(a) && idField(a.id) && textField(a.at,80) && textField(a.op,100) && textField(a.provider,140) && textField(a.status,100) && (a.usage===undefined || validUsage(a.usage)) && (a.requestId===undefined||textField(a.requestId,36)) && (a.model===undefined||textField(a.model,130)) && (a.latencyMs===undefined||a.latencyMs===null||(Number.isSafeInteger(a.latencyMs)&&a.latencyMs>=0&&a.latencyMs<=120000)) && (a.httpStatus===undefined||a.httpStatus===null||(Number.isSafeInteger(a.httpStatus)&&a.httpStatus>=100&&a.httpStatus<=599)) && (a.observation===undefined||a.observation==='local-browser');}
@@ -106,7 +109,11 @@ export function validateState(s){
  if(!Array.isArray(s.audit)||s.audit.length>MAX_AUDIT||!s.audit.every(validAudit))return false;
  if(!Array.isArray(s.workflows)||s.workflows.length>40||!s.workflows.every(validWorkflow))return false;
   if(!validateSavedDatasets(s.datasets))return false;
- return record(s.preferences) && ['cyan','violet','amber'].includes(s.preferences.accent) && typeof s.preferences.compact==='boolean' && (s.preferences.maxOutputTokens===undefined||[128,256,512,1024].includes(s.preferences.maxOutputTokens)) && (s.preferences.providerPresets===undefined||validateProviderPresets(s.preferences.providerPresets));
+ // States that predate extensions carry no extensions list; validateState
+ // allows the missing list, and the load/restore paths fill it (same
+ // pattern as datasets, 2026-11-08) so splitState can save it.
+ if(s.extensions!==undefined&&(!Array.isArray(s.extensions)||s.extensions.length>100||!s.extensions.every(validExtension)||!uniqueIds(s.extensions)))return false;
+ return record(s.preferences) && ['cyan','violet','amber'].includes(s.preferences.accent) && typeof s.preferences.compact==='boolean' && (s.preferences.maxOutputTokens===undefined||[128,256,512,1024].includes(s.preferences.maxOutputTokens)) && (s.preferences.providerPresets===undefined||validateProviderPresets(s.preferences.providerPresets)) && (s.preferences.agentMayInstallExtensions===undefined||typeof s.preferences.agentMayInstallExtensions==='boolean');
 }
 export function historyForRoute(messages,route){
  return messages.filter(m=>m && !m.agentTool && (m.role==='user'||(m.role==='assistant'&&m.provider===route&&!m.error)))

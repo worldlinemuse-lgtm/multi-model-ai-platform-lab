@@ -34,6 +34,10 @@ export function createWorkspaceStore(ctx){
    // (2026-11-08). Fill it here, before the state goes live, so the
    // first save after load succeeds and the migration can run.
    if(stored.datasets===undefined)stored.datasets=[];
+   // Same for extensions (2026-12-02): states that predate the extension
+   // registry carry no extensions list; fill it before the state goes
+   // live so the first save after load succeeds.
+   if(stored.extensions===undefined)stored.extensions=[];
    if(entityLoaded&&entityLoaded.revision>revisionOf(stored)){ctx.setState(entityLoaded);lastSeenRevision=entityLoaded.revision;lastSeenEntityRevision=entityManifest.revision;lastEntityJson=snapshotEntityJson(ctx.getState());return true;}
    ctx.setState(stored);lastSeenRevision=revisionOf(stored);ctx.getState().revision=lastSeenRevision;lastEntityJson=snapshotEntityJson(ctx.getState());
    try{await migrateToEntities(read,write,ctx.getState());lastSeenEntityRevision=ctx.getState().revision;}catch{}
@@ -64,6 +68,9 @@ export function createWorkspaceStore(ctx){
   // Fill it here, before anything is written, so the restored state
   // saves again; this also covers reset/recovery, which pass freshState.
   if(next.datasets===undefined)next.datasets=[];
+  // Same for extensions (2026-12-02): backups that predate the registry
+  // carry no extensions list; fill it before anything is written.
+  if(next.extensions===undefined)next.extensions=[];
   clearTimeout(saveTimer);const stored=await read('state.v1').catch(()=>null);const manifest=await read(MANIFEST_KEY).catch(()=>null);next.revision=Math.max(nextRevision(lastSeenRevision,stored),(manifest?.revision??0)+1);await writeEntityRecords(next);await write('state.v1',next);ctx.setState(next);lastSeenRevision=next.revision;crossTabStale=false;crossTabBackupDone=false;ctx.broadcast();ctx.clearActiveNote();storageFailed=false;recoveryRaw=null;recoveryKind=null;setSaveIndicator(ctx.savedStatus());ctx.renderAll();}
  function audit(op,provider,status,usage,metadata={}){const state=ctx.getState();state.audit.unshift({id:uid('event'),at:now(),op,provider,status,usage:usage?{prompt_tokens:usage.prompt_tokens??null,completion_tokens:usage.completion_tokens??null,total_tokens:usage.total_tokens??null,source:usage.source||'unknown'}:null,...auditTraceFields(metadata)});state.audit=state.audit.slice(0,MAX_AUDIT);saveSoon();ctx.renderAudit();ctx.renderStats();}
  return {

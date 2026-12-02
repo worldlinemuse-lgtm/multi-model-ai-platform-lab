@@ -158,3 +158,31 @@ test('workspace store: replaceWorkspace restores a backup predating saved datase
   assert.ok(store.get(entityKey('datasets')), 'restored state saved its datasets entity');
   assert.deepEqual(store.get('state.v1').datasets, []);
 });
+
+test('workspace store: a stored state predating extensions loads with an empty registry and saves again', async () => {
+  // Same pattern as the datasets fill (2026-11-08): validateState allows
+  // a missing list, but splitState cannot save one, so adopt must fill
+  // it before the state goes live.
+  const {ctx, store} = fakeCtx();
+  const older = ctx.getState();
+  delete older.extensions;
+  const s = createWorkspaceStore(ctx);
+  assert.equal(await s.adoptStoredWorkspace(older), true);
+  assert.deepEqual(ctx.getState().extensions, []);
+  assert.ok(store.get(entityKey('extensions')), 'migration wrote the extensions entity');
+  await s.saveNow();
+  assert.deepEqual(store.get('state.v1').extensions, []);
+});
+
+test('workspace store: replaceWorkspace restores a backup predating extensions', async () => {
+  const {ctx, store, getState} = fakeCtx();
+  const s = createWorkspaceStore(ctx);
+  await s.adoptStoredWorkspace(ctx.getState());
+  const older = freshState();
+  delete older.extensions;
+  await s.replaceWorkspace(older);
+  assert.deepEqual(getState().extensions, []);
+  await s.saveNow();
+  assert.ok(store.get(entityKey('extensions')), 'restored state saved its extensions entity');
+  assert.deepEqual(store.get('state.v1').extensions, []);
+});

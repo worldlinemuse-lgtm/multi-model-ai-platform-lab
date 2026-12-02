@@ -68,3 +68,13 @@ test('entity store: a missing datasets list is named with its cause, and a BigIn
   big.datasets = [{id: 'd1', title: 't', content: 'x', created: 'now', junk: 10n}];
   assert.throws(() => splitState(big), /Entity record not serializable: datasets \(Do not know how to serialize a BigInt\)/);
 });
+
+test('entity store: the extensions registry round-trips as its own entity', () => {
+  const state = freshState();
+  state.extensions = [{id: 'web-search', repo: 'acme/search-ext', commit: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0', provides: ['E12'], installedBy: 'agent', installedAt: '2026-12-02T12:00:00.000Z', enabled: true}];
+  const {manifest, records} = splitState(state);
+  assert.ok(records.extensions, 'extensions must persist as its own entity record, not only in the audit log');
+  assert.equal(records.extensions.value.length, 1);
+  const back = assembleState(manifest, records);
+  assert.deepEqual(back.extensions, state.extensions);
+});

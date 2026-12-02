@@ -19,6 +19,7 @@ import {binaryRecord,validateBinaryAssets,BINARY_TYPES,binaryExtension} from './
 export const GITHUB_MAX_ENTRIES=128;
 export const GITHUB_MAX_TOTAL_BYTES=2500000;
 export const GITHUB_MAX_FILE_BYTES=500000;
+export const COMMIT_SHA_RE=/^[0-9a-f]{40}$/i;
 const ZIP_FALLBACK='download the ZIP from GitHub and drop it on Import instead';
 const OWNER_REPO=/^[A-Za-z0-9_.-]+$/;
 
@@ -83,13 +84,60 @@ async function fetchJson(fetchImpl,url){
  return {res,body};
 }
 
-export async function fetchGitHubRepo(rawUrl,{fetchImpl=fetch}={}){
+// Commit-SHA pinning (extension orchestrator S2). A branch name resolves
+// to its head commit through the commits endpoint; a 40-hex SHA is
+// already a pin and is returned as-is (the tree fetch that follows 404s
+// if it does not exist). Pinning is what makes an install reproducible:
+// the same commit always yields the same files.
+export async function resolveCommitSha(fetchImpl,owner,repo,ref){
+ if(typeof ref==='string'&&COMMIT_SHA_RE.test(ref))return ref.toLowerCase();
+ const {res,body}=await fetchJson(fetchImpl,`https://api.github.com/repos/${owner}/${repo}/commits/${encodeURIComponent(ref)}`);
+ if(res.status===404)throw Error(`Couldn't find that branch or commit on GitHub. Check the link, or ${ZIP_FALLBACK}.`);
+ if(!res.ok)throw Error(`GitHub refused the request (${res.status}). Download the ZIP from GitHub and drop it on Import instead.`);
+ if(!body?.sha||!COMMIT_SHA_RE.test(body.sha))throw Error(`GitHub did not return a commit for that branch. Try again later, or ${ZIP_FALLBACK}.`);
+ return body.sha;
+}
+
+export async function fetchRepoDefaultBranch(fetchImpl,owner,repo){
+ const {res,body}=await fetchJson(fetchImpl,`https://api.github.com/repos/${owner}/${repo}`);
+ if(res.status===404)throw Error(`That repo doesn't exist or isn't public. Check the link, or ${ZIP_FALLBACK}.`);
+ if(res.status===403&&(res.headers?.get?.('x-ratelimit-remaining')==='0'))
+  throw Error(`GitHub's public hourly limit for this browser is used up. Try again later, or ${ZIP_FALLBACK}.`);
+ if(!res.ok||!body?.default_branch)throw Error(`GitHub refused the request (${res.status}). Download the ZIP from GitHub and drop it on Import instead.`);
+ return body.default_branch;
+}
+
+export async function fetchGitHubTree(fetchImpl,owner,repo,ref){
+ const {res,body}=await fetchJson(fetchImpl,`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
+ if(res.status===404)throw Error(`Couldn't find that commit on GitHub. Check the link, or ${ZIP_FALLBACK}.`);
+ if(!res.ok)throw Error(`GitHub refused the request (${res.status}). Download the ZIP from GitHub and drop it on Import instead.`);
+ return body;
+}
+
+export async function fetchGitHubRawText(fetchImpl,owner,repo,ref,path){
+ let res;
+ try{res=await fetchImpl(`https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(ref)}/${path.split('/').map(encodeURIComponent).join('/')}`);}
+ catch{throw Error(`Couldn't reach GitHub from this browser. Check your connection, or ${ZIP_FALLBACK}.`);}
+ if(!res.ok)throw Error(`GitHub answered ${res.status} for ${path}. Check the link, or ${ZIP_FALLBACK}.`);
+ return res.text();
+}
+
+export async function fetchGitHubRepo(rawUrl,{fetchImpl=fetch,ref}={}){
  const parsed=parseGitHubRepoUrl(rawUrl);
  const {owner,repo}=parsed;
  const apiBase=`https://api.github.com/repos/${owner}/${repo}`;
  const treeUrl=(branch)=>`${apiBase}/git/trees/${branch.split('/').map(encodeURIComponent).join('/')}?recursive=1`;
- let branch=parsed.branch,subpath=parsed.subpath,treeBody=null;
- if(branch){
+ let branch=parsed.branch,subpath=parsed.subpath,treeBody=null,commit=null;
+ if(ref){
+  // Pinned import (extension installs): the tree and the raw files are
+  // fetched at the resolved commit SHA, never at a floating branch.
+  commit=await resolveCommitSha(fetchImpl,owner,repo,ref);
+  branch=commit;
+  const tree=await fetchJson(fetchImpl,treeUrl(branch));
+  if(tree.res.status===404)throw Error(`Couldn't find that commit on GitHub. Check the link, or ${ZIP_FALLBACK}.`);
+  if(!tree.res.ok)throw Error(`Couldn't open that repo on GitHub (${tree.res.status}). Download the ZIP from GitHub and drop it on Import instead.`);
+  treeBody=tree.body;
+ }else if(branch){
   // Branch names may contain slashes, and a /tree/ link cannot say where
   // the branch ends and the folder begins — try longer prefixes until the
   // tree answers, and treat the rest as the folder path.
@@ -134,5 +182,5 @@ export async function fetchGitHubRepo(rawUrl,{fetchImpl=fetch}={}){
  if(!Object.keys(files).length)throw Error('That repo has no text files this lab can open. Download the ZIP from GitHub and pick the files you need.');
  if(!safeFiles(files))throw Error('That repo is too big for one project here (120 files or 1.25 MB of text at most). Download the ZIP from GitHub and pick the files you need, or open a smaller folder link.');
  if(!validateBinaryAssets(binaryAssets,files))throw Error('That repo has too much media for one project (8 files, 400 KB each, 1.25 MB total). Download the ZIP from GitHub and pick the files you need.');
- return {name:repo+(subpath?' / '+subpath:''),files,binaryAssets,active:pickEntryFile(files),skipped};
+ return {name:repo+(subpath?' / '+subpath:''),files,binaryAssets,active:pickEntryFile(files),skipped,commit};
 }
