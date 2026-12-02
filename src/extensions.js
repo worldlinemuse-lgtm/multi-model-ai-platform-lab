@@ -20,6 +20,9 @@ import {parseGitHubRepoUrl,resolveCommitSha,fetchGitHubTree,fetchGitHubRawText,f
 
 export const EXTENSION_MANIFEST_FILE='mm-extension.json';
 export const MAX_EXTENSIONS=100;
+// Entry files run in the agent JS sandbox (S5); keep them small enough to
+// review at a glance — the same 200 KB bound as a proposed file edit.
+export const MAX_EXTENSION_ENTRY_CHARS=200000;
 export const EXTENSION_ID_RE=/^[a-z][a-z0-9-]*$/;
 export const EXTENSION_REPO_RE=/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export const COMMIT_SHA_RE=/^[0-9a-f]{40}$/;
@@ -86,6 +89,8 @@ export function validateExtensionEntry(entry){
  }
  if(entry.installedBy!=='agent'&&entry.installedBy!=='operator')
   errors.push('installedBy must be "agent" or "operator"');
+ if(entry.entry!==undefined&&(typeof entry.entry!=='string'||!safeName(entry.entry)))
+  errors.push('entry must be a safe repo-relative path to the main JS file');
  if(typeof entry.installedAt!=='string'||!Number.isFinite(Date.parse(entry.installedAt)))
   errors.push('installedAt must be an ISO timestamp');
  if(typeof entry.enabled!=='boolean')errors.push('enabled must be true or false');
@@ -155,7 +160,7 @@ export async function previewExtensionInstall(repoUrl,{fetchImpl=fetch}={}){
 // throws on that, so a preview can never silently overwrite an install.
 export function applyExtensionInstall(state,preview,{installedBy,audit}={}){
  if(installedBy!=='agent'&&installedBy!=='operator')throw Error('installedBy must be "agent" or "operator".');
- const entry={id:preview.manifest.id,repo:preview.repo,commit:preview.commit,provides:[...preview.manifest.provides],installedBy,installedAt:now(),enabled:true};
+ const entry={id:preview.manifest.id,repo:preview.repo,commit:preview.commit,provides:[...preview.manifest.provides],entry:preview.manifest.entry,installedBy,installedAt:now(),enabled:true};
  addExtension(state,entry);
  audit?.('extension-install','extensions','installed',null);
  return entry;
@@ -167,4 +172,29 @@ export function applyExtensionInstall(state,preview,{installedBy,audit}={}){
 export async function installExtension(state,{repoUrl,installedBy,fetchImpl=fetch,audit}={}){
  const preview=await previewExtensionInstall(repoUrl,{fetchImpl});
  return applyExtensionInstall(state,preview,{installedBy,audit});
+}
+
+/* --- Agent tool exposure (S5) -------------------------------------------- */
+
+// Fetches the entry file of an installed, enabled extension at its pinned
+// commit, ready to run in the agent JS sandbox. The entry path comes from
+// the registry when the install recorded one (S5 installs do); pre-S5
+// installs have none, so the manifest is re-fetched at the same pinned
+// commit — immutable, so it cannot name a different entry than the one
+// that was reviewed at install time. Throws in plain language when the
+// extension is missing, disabled, or its entry is too large to run.
+export async function fetchExtensionEntry(state,id,{fetchImpl=fetch}={}){
+ const ext=getExtension(state,id);
+ if(!ext)throw Error(`No installed extension named "${id}". Install it first, or check the Extensions view for the installed ids.`);
+ if(!ext.enabled)throw Error(`Extension "${id}" is installed but disabled. Enable it in the Extensions view first.`);
+ let entryPath=ext.entry;
+ if(!entryPath){
+  const [owner,repo]=ext.repo.split('/');
+  const manifest=parseManifest(await fetchGitHubRawText(fetchImpl,owner,repo,ext.commit,EXTENSION_MANIFEST_FILE));
+  entryPath=manifest.entry;
+ }
+ const [owner,repo]=ext.repo.split('/');
+ const code=await fetchGitHubRawText(fetchImpl,owner,repo,ext.commit,entryPath);
+ if(code.length>MAX_EXTENSION_ENTRY_CHARS)throw Error(`Extension "${id}" entry is ${code.length} characters — over the ${MAX_EXTENSION_ENTRY_CHARS}-character limit for an extension entry.`);
+ return {id:ext.id,entry:entryPath,code};
 }

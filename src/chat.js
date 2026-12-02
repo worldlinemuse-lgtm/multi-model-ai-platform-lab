@@ -11,6 +11,7 @@ import {$,make,clearNode,errorText} from './dom-helpers.js';
 import {runToolLoop} from './agent-loop.js';
 import {AGENT_TOOLS,needsApproval} from './agent-tools.js';
 import {createAgentExecutor} from './agent-executor.js';
+import {listExtensions} from './extensions.js';
 
 export function createChat(ctx){
  let activeChatControllers=[],chatSendPending=false;
@@ -64,7 +65,7 @@ export function createChat(ctx){
  function logTrace(entry){trace.push({at:now(),...entry});if(trace.length>200)trace.splice(0,trace.length-200);}
  function agentTrace(){return trace.map(x=>({...x}));}
  const short=(v,n=600)=>{let s;try{s=typeof v==='string'?v:JSON.stringify(v);}catch{s=String(v);}return s.length>n?s.slice(0,n)+'…':s;};
- function agentSystemPrompt(route,cred){return `You are ${cred?.model||'a model'} served through the ${route} route inside Multi-Model Studio, a browser lab. You have tools that act in the lab: ${AGENT_TOOLS.map(x=>x.name).join(', ')}. Use a tool whenever running code or reading project files would make the answer more reliable; never invent results you could compute. Code runs in isolated sandboxes with no network access. Tool results arrive as JSON; if a run fails, read the error, fix the code and try again. The user may deny a tool call; if so, do not repeat it. The lab resends recent turns of this conversation, so you do see prior context. When finished, reply to the user in plain text and base claims about results only on tool output you actually received.`;}
+ function agentSystemPrompt(route,cred){const installed=listExtensions(state()).filter(e=>e.enabled);const extLine=installed.length?` Installed lab extensions (call one with call_extension, by id): ${installed.map(e=>`${e.id} (provides ${e.provides.join(', ')})`).join('; ')}.`:' No lab extensions are installed; install_extension can add one when a small public repo could fill a missing capability.';return `You are ${cred?.model||'a model'} served through the ${route} route inside Multi-Model Studio, a browser lab. You have tools that act in the lab: ${AGENT_TOOLS.map(x=>x.name).join(', ')}.${extLine} Use a tool whenever running code or reading project files would make the answer more reliable; never invent results you could compute. Code runs in isolated sandboxes with no network access. Tool results arrive as JSON; if a run fails, read the error, fix the code and try again. The user may deny a tool call; if so, do not repeat it. The lab resends recent turns of this conversation, so you do see prior context. When finished, reply to the user in plain text and base claims about results only on tool output you actually received.`;}
  function askApproval({call,tool,args,signal}){
   const policy={autoRead:true,autoExecute:!!$('agent-auto-run')?.checked,mayInstallExtensions:!!state().preferences.agentMayInstallExtensions};
   if(!needsApproval(tool,policy)){logTrace({kind:'approval-decision',tool:tool.name,id:call.id,decision:'auto'});return Promise.resolve(true);}

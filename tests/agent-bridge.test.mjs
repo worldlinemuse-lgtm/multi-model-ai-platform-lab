@@ -203,3 +203,23 @@ test('approval policy: installs ask unless agentMayInstallExtensions is on',()=>
  assert.equal(needsApproval(toolByName('propose_edit'),{mayInstallExtensions:true}),true);
  assert.equal(needsApproval(toolByName('read_file'),{autoRead:true,mayInstallExtensions:true}),false);
 });
+
+// --- call_extension tool (extension orchestrator S5) ---
+test('call_extension is registered with an execute risk and id + input arguments',()=>{
+ const tool=toolByName('call_extension');
+ assert.ok(tool);
+ assert.equal(tool.risk,'execute');
+ assert.deepEqual(toolDefinitions(['call_extension']).length,1);
+ assert.deepEqual(validateToolArguments(tool,{id:'text-tools',input:'hello'}),[]);
+ assert.deepEqual(validateToolArguments(tool,{id:'text-tools'}),[]);
+ assert.match(validateToolArguments(tool,{}).join(),/missing required argument "id"/);
+ assert.match(validateToolArguments(tool,{id:'Text_Tools'}).join(),/kebab-case extension id/);
+ assert.match(validateToolArguments(tool,{id:'text-tools',input:'x'.repeat(8001)}).join(),/longer than 8000/);
+});
+test('approval policy: extension calls ask unless sandbox auto-run is on',()=>{
+ const tool=toolByName('call_extension');
+ assert.equal(needsApproval(tool),true,'default policy asks');
+ assert.equal(needsApproval(tool,{autoExecute:true}),false);
+ assert.equal(needsApproval(tool,{autoExecute:false}),true);
+ assert.equal(needsApproval(toolByName('install_extension'),{autoExecute:true}),true,'auto-run must not auto-approve installs');
+});

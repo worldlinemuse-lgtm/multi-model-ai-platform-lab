@@ -472,7 +472,7 @@ def check_agent_bridge(p):
     p.locator('#agent-mode').check()
     def c1(b):
         names=sorted(t['function']['name'] for t in b['tools'])
-        assert names==['install_extension','list_files','propose_edit','read_file','run_javascript','run_python'],names
+        assert names==['call_extension','install_extension','list_files','propose_edit','read_file','run_javascript','run_python'],names
         assert b['tool_choice']=='auto'
         assert 'Multi-Model Studio' in b['messages'][0]['content']
     fake.script.append((c1,{'content':None,'tool_calls':[agent_call('c1','run_javascript',{'code':"let s=0;for(let i=1;i<=100;i++)s+=i;setTimeout(()=>console.log('sum',s),20);"})]}))
@@ -535,6 +535,60 @@ def check_agent_bridge(p):
     p.wait_for_function("document.querySelector('#chat-messages').textContent.includes('[Agent run stopped.]')",timeout=15000)
     verify(p.locator('#agent-approval').is_hidden(),'Agent approval box stayed open after stop')
     p.wait_for_function("!document.querySelector('#send-chat').disabled",timeout=10000)
+    # --- Run 4: an installed extension is callable as an agent tool (S5)
+    # A fake extension repo is served over the same GitHub API + raw
+    # routes the real install uses; the operator form installs it, then
+    # the scripted model calls it through call_extension and the sandbox
+    # return value comes back as the tool result.
+    ext_sha='a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0'
+    ext_manifest=json.dumps({'id':'text-tools','name':'Text Tools','version':'0.1.0','provides':['B15'],'entry':'text-tools.js','description':'Word statistics for imported text.'})
+    ext_entry="async function main(input){const t=String(input??'');const w=t.trim()?t.trim().split(/\\s+/):[];return {words:w.length,chars:t.length};}"
+    def ext_api(route):
+        url=route.request.url
+        if url=='https://api.github.com/repos/acme/text-tools':
+            route.fulfill(status=200,content_type='application/json',body=json.dumps({'default_branch':'main'}))
+        elif url=='https://api.github.com/repos/acme/text-tools/commits/main':
+            route.fulfill(status=200,content_type='application/json',body=json.dumps({'sha':ext_sha}))
+        elif url=='https://api.github.com/repos/acme/text-tools/git/trees/%s?recursive=1'%ext_sha:
+            route.fulfill(status=200,content_type='application/json',body=json.dumps({'tree':[{'path':'mm-extension.json','type':'blob'},{'path':'text-tools.js','type':'blob'}]}))
+        else:
+            route.fulfill(status=404,content_type='application/json',body='{"message":"Not Found"}')
+    def ext_raw(route):
+        url=route.request.url
+        if url.endswith('/mm-extension.json'):
+            route.fulfill(status=200,content_type='text/plain',body=ext_manifest)
+        elif url.endswith('/text-tools.js'):
+            route.fulfill(status=200,content_type='text/plain',body=ext_entry)
+        else:
+            route.fulfill(status=404,body='Not Found')
+    p.route('**/api.github.com/**',ext_api)
+    p.route('**/raw.githubusercontent.com/**',ext_raw)
+    screen(p,'extensions')
+    p.locator('#extension-repo-url').fill('https://github.com/acme/text-tools')
+    p.locator('#extension-install').click()
+    p.wait_for_function("document.querySelector('#extension-list').textContent.includes('text-tools')",timeout=20000)
+    verify('1 installed' in p.locator('#extension-count').inner_text(),'Extension install did not record the fake repo')
+    screen(p,'capabilities')
+    verify('Provided by text-tools' in p.locator('#capability-list').inner_text(),'Capabilities view did not show the installed extension as the B15 provider')
+    screen(p,'chat')
+    def e1(b):
+        assert 'text-tools' in b['messages'][0]['content'],'system prompt did not list the installed extension'
+        names=sorted(t['function']['name'] for t in b['tools'])
+        assert 'call_extension' in names,names
+    fake.script.append((e1,{'content':None,'tool_calls':[agent_call('e1','call_extension',{'id':'text-tools','input':'hello brave new world'})]}))
+    def e2(b):
+        r=agent_tool_result(b,'e1')
+        assert r['status']=='ok' and r['extension']=='text-tools' and r['entry']=='text-tools.js',r
+        assert '"words":4' in r['output'] and '"chars":21' in r['output'],r
+    fake.script.append((e2,{'content':'The extension counted 4 words in 21 characters.'}))
+    p.locator('#chat-input').fill('Use the text-tools extension to count the words in "hello brave new world".');p.locator('#send-chat').click()
+    p.wait_for_selector('#agent-approval:not([hidden])',timeout=15000)
+    verify('call extension' in p.locator('#agent-approval-title').inner_text(),'Agent approval did not name the extension call')
+    verify('text-tools' in p.locator('#agent-approval-body').inner_text(),'Agent approval did not show the extension id')
+    p.locator('#agent-approve').click()
+    p.wait_for_function("document.querySelector('#chat-messages').textContent.includes('The extension counted 4 words')",timeout=20000)
+    msgs=p.locator('#chat-messages').inner_text()
+    verify('call_extension — ok' in msgs and '"words":4' in msgs,'Agent TOOL bubble missing the extension call result')
     verify(not fake.errors,'Agent fake Groq errors: '+str(fake.errors))
     verify(not fake.script,'Agent fake Groq has unused scripted replies: %d'%len(fake.script))
 def check_chat_retry_no_duplicate(p):

@@ -67,7 +67,9 @@ test('extensions registry: duplicate ids, unknown ids and invalid entries are re
  assert.throws(()=>addExtension(stateWith(),{...goodEntry,commit:'xyz'}),/commit must be a 40-character hex SHA/);
  assert.throws(()=>addExtension(stateWith(),{...goodEntry,installedBy:'someone'}),/installedBy/);
  assert.throws(()=>addExtension(stateWith(),{...goodEntry,repo:'not-a-repo'}),/repo must be/);
+ assert.throws(()=>addExtension(stateWith(),{...goodEntry,entry:'../evil.js'}),/entry must be a safe/);
  assert.deepEqual(validateExtensionEntry(goodEntry),[]);
+ assert.deepEqual(validateExtensionEntry({...goodEntry,entry:'src/index.js'}),[]);
 });
 test('extensions registry: at most MAX_EXTENSIONS entries',()=>{
  const s=stateWith();
@@ -190,8 +192,10 @@ test('extensions install: a successful install records the registry entry and th
  assert.deepEqual(entry.provides,['E12']);
  assert.equal(entry.installedBy,'agent');
  assert.equal(entry.enabled,true);
+ assert.equal(entry.entry,'index.js','an install records the manifest entry path, so the agent can call it without re-fetching the manifest');
  assert.ok(Number.isFinite(Date.parse(entry.installedAt)),'installedAt must be an ISO timestamp');
  assert.deepEqual(getExtension(s,'web-search'),entry);
+ {const full=freshState();full.extensions=listExtensions(s);assert.equal(validateState(full),true,'a state carrying the new entry field must still validate');}
  assert.deepEqual(audits,[['extension-install','extensions','installed',null]]);
  const op=await installExtension(stateWith(),{repoUrl:'https://github.com/acme/search-ext',installedBy:'operator',fetchImpl:stubFetch(installRoutes())});
  assert.equal(op.installedBy,'operator');
