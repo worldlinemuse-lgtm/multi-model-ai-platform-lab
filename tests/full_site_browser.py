@@ -882,9 +882,10 @@ def check_old_state_restore(p):
 def check_health_and_data_pages(p):
     screen(p,'overview')
     health=p.locator('#health-list')
-    verify(health.locator('.health-line').count()==6,'D09 runtime health probes missing')
+    verify(health.locator('.health-line').count()==7,'D09 runtime health probes missing')
     verify('UNVERIFIED' in health.inner_text(),'D09 must not claim provider health without real inference')
     verify('Browser storage' in health.inner_text(),'D09 storage status missing')
+    verify('Test keys' in health.inner_text(),'D09 test-key status missing')
     screen(p,'datalab')
     columns=['label']+['field'+str(i) for i in range(12)]
     rows=[','.join(['row'+str(i)]+[str(i+j) for j in range(12)]) for i in range(31)]
