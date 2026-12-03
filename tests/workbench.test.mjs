@@ -49,6 +49,8 @@ function fakeCtx(){
     metrics: {begin: () => ({}), finish: () => {}, event: () => {}, summary: () => ({enabled: true, byOperation: [], recent: []}), exportReport: () => ({}), setEnabled: () => {}, reset: () => {}, record: () => {}},
     audit: (op, provider, status, usage) => audits.push({op, provider, status, usage}),
     vault: {get: () => null, list: () => [], lock: () => {}},
+    credentialFor: () => null,
+    testKeys: {list: () => [], get: () => null, count: 0},
     callProvider: async () => ({text: 'stage done', model: 'm', usage: {total_tokens: 1}, httpStatus: 200}),
     selectView: () => {},
     renderFiles: () => {},

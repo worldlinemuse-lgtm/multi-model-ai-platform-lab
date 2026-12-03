@@ -41,6 +41,7 @@ function fakeCtx(callProvider){
   const toasts = [];
   const downloads = [];
   const slots = new Map([['groq', {key: 'gsk-test', model: 'llama-3.1-8b-instant', account: ''}]]);
+  const testSlots = new Map();
   const ctx = {
     getState: () => state,
     thread: () => state.threads.find(t => t.id === state.activeThreadId) || state.threads[0],
@@ -51,13 +52,15 @@ function fakeCtx(callProvider){
     toast: (m) => toasts.push(m),
     metrics: {begin: () => ({}), finish: () => {}, event: () => {}},
     vault: {get: (id) => slots.get(id) ?? null, list: () => [...slots.keys()].map(id => ({id, ...slots.get(id)}))},
+    credentialFor: (id) => slots.get(id) ?? testSlots.get(id) ?? null,
+    testKeys: {get: (id) => testSlots.get(id) ?? null, list: () => [...testSlots.keys()].map(id => ({id, ...testSlots.get(id)}))},
     selectView: () => {},
     routeChoices: () => {},
     download: (name, data) => downloads.push({name, data}),
     callProvider: callProvider || (async () => ({text: 'hello from the model', model: 'llama-3.1-8b-instant', usage: {total_tokens: 5}, httpStatus: 200})),
     isDurableStorage: () => true,
   };
-  return {ctx, state, audits, toasts, downloads};
+  return {ctx, state, audits, toasts, downloads, testSlots};
 }
 
 test('chat: sendMessage records user + assistant, audits requested and success', async () => {
@@ -85,7 +88,7 @@ test('chat: sendMessage refuses when no key is saved for the route', async () =>
   $('chat-route').value = 'openai';
   await chat.sendMessage({preventDefault(){}});
   assert.equal(state.threads[0].messages.length, 0);
-  assert.match(toasts.at(-1), /Unlock your vault/);
+  assert.match(toasts.at(-1), /test key/);
 });
 
 test('chat: second send while one is in flight is rejected', async () => {
@@ -155,4 +158,16 @@ test('chat: stopChat aborts an in-flight request', async () => {
   const msgs = state.threads[0].messages;
   assert.equal(msgs.at(-1).content, 'Request stopped.');
   assert.equal(msgs.at(-1).error, true);
+});
+
+test('chat: sendMessage works with a test-key-only route (no vault slot)', async () => {
+  const {ctx, state, testSlots} = fakeCtx();
+  const chat = createChat(ctx);
+  testSlots.set('groq', {key: 'fake-test-key', model: 'llama-3.1-8b-instant', account: ''});
+  $('chat-input').value = 'Hello via test key';
+  $('chat-route').value = 'groq';
+  await chat.sendMessage({preventDefault(){}});
+  const t = state.threads[0];
+  assert.equal(t.messages.length, 2);
+  assert.equal(t.messages[1].content, 'hello from the model');
 });

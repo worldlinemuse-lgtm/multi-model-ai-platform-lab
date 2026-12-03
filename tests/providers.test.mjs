@@ -56,20 +56,32 @@ function fakeCtx(){
   const state = freshState();
   const toasts = [];
   const downloads = [];
+  const audits = [];
   const vault = fakeVault();
+  const testSlots = new Map();
+  const testKeys = {
+    get: (id) => testSlots.get(id) ?? null,
+    list: () => [...testSlots.entries()].map(([id, rec]) => ({id, model: rec.model, updated: rec.updated})),
+    put: (id, rec) => { testSlots.set(id, {...rec, updated: new Date().toISOString()}); },
+    drop: (id) => { testSlots.delete(id); },
+    get count(){ return testSlots.size; },
+  };
   const ctx = {
     getState: () => state,
     saveNow: async () => {},
     toast: (m) => toasts.push(m),
+    audit: (op, provider, status, usage) => audits.push({op, provider, status, usage}),
     metrics: {begin: () => ({}), finish: () => {}, event: () => {}},
     vault,
+    testKeys,
+    credentialFor: (id) => vault.get(id) ?? testKeys.get(id) ?? null,
     selectView: () => {},
     renderAll: () => {},
     renderStats: () => {},
     download: (name, data) => downloads.push({name, data}),
     optionalControl: (id) => $(id),
   };
-  return {ctx, state, toasts, downloads, vault};
+  return {ctx, state, toasts, downloads, vault, audits, testKeys};
 }
 
 function textOf(el){
@@ -160,4 +172,54 @@ test('providers: q22InspectRoutes writes a diagnostics line per provider', () =>
   p.q22InspectRoutes();
   const text = $('provider-diagnostics').textContent;
   for (const prov of PROVIDERS) assert.ok(text.includes(prov.name), prov.id + ' missing from diagnostics');
+});
+
+test('providers: renderProviders marks a test-key-only route as TEST KEY', () => {
+  const {ctx, testKeys} = fakeCtx();
+  const p = createProviders(ctx);
+  testKeys.put('groq', {key: 'fake-test-key', model: 'llama-3.1-8b-instant', account: '', attested: true});
+  p.renderProviders('');
+  const host = $('provider-list');
+  const groqCard = host.children.find(c => textOf(c).includes('Groq'));
+  assert.ok(groqCard && textOf(groqCard).includes('TEST KEY'));
+  assert.ok(!textOf(groqCard).includes('KEY SAVED'));
+});
+
+test('providers: routeChoices lists test-key routes labelled as test keys', () => {
+  const {ctx, testKeys} = fakeCtx();
+  const p = createProviders(ctx);
+  testKeys.put('groq', {key: 'fake-test-key', model: 'llama-3.1-8b-instant', account: '', attested: true});
+  p.routeChoices();
+  const select = $('chat-route');
+  assert.equal(select.options.length, 1);
+  assert.equal(select.options[0].value, 'groq');
+  assert.ok(select.options[0].text.includes('test key'));
+});
+
+test('providers: submitTestKey saves and audits without key material', async () => {
+  const {ctx, audits, testKeys} = fakeCtx();
+  const p = createProviders(ctx);
+  $('test-key-provider').value = 'groq';
+  $('test-key-model').value = 'llama-3.1-8b-instant';
+  $('test-key-value').value = 'fake-test-key';
+  $('test-key-account').value = '';
+  $('test-key-attest').checked = true;
+  await p.submitTestKey({preventDefault(){}});
+  assert.equal(testKeys.get('groq').key, 'fake-test-key');
+  assert.equal($('test-key-value').value, '');
+  const audit = audits.find(a => a.op === 'test-key-set');
+  assert.ok(audit);
+  assert.equal(audit.provider, 'groq');
+  assert.equal(JSON.stringify(audit).includes('fake-test-key'), false);
+  await p.renderVault();
+  assert.ok(textOf($('test-key-items')).includes('llama-3.1-8b-instant'));
+});
+
+test('providers: dropTestKey removes the key and audits the removal', () => {
+  const {ctx, audits, testKeys} = fakeCtx();
+  const p = createProviders(ctx);
+  testKeys.put('groq', {key: 'fake-test-key', model: 'llama-3.1-8b-instant', account: '', attested: true});
+  p.dropTestKey('groq');
+  assert.equal(testKeys.get('groq'), null);
+  assert.ok(audits.some(a => a.op === 'test-key-delete' && a.provider === 'groq'));
 });

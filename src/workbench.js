@@ -28,6 +28,9 @@ import {$,make,clearNode,formatTime,errorText} from './dom-helpers.js';
 export function createWorkbench(ctx){
  let workflowController=null,activeNote=null,editingNoteId=null,currentKnowledgePage=0;
  let localEvidenceDraft='',capabilityProbeEpoch=0,q27ProbeActive=false;
+ // Vault routes plus test-key-only routes, deduped; used wherever a plan
+ // is validated against the routes that can actually run.
+ function availableRouteIds(){const ids=new Set(ctx.vault.list().map(x=>x.id));for(const entry of (ctx.testKeys?.list?.()||[]))ids.add(entry.id);return [...ids];}
  const state=()=>ctx.getState();
  function renderAudit(){const events=state().audit;const reqs=events.filter(x=>x.op==='inference'&&x.status!=='requested');$('usage-total').textContent=reqs.length;$('usage-success').textContent=reqs.filter(x=>x.status==='success').length;const observed=reqs.filter(x=>Number.isSafeInteger(x.usage?.total_tokens));const unreported=reqs.length-observed.length;$('usage-tokens').textContent=`${observed.reduce((s,x)=>s+x.usage.total_tokens,0)} tokens`;const tokensNote=$('usage-tokens-note');if(tokensNote)tokensNote.textContent=`across ${observed.length} calls with reported usage; ${unreported} calls reported no usage`;const shown=events.slice(0,100);const windowEl=$('audit-window');if(windowEl)windowEl.textContent=`Showing latest ${shown.length} of ${events.length} recorded events (audit log capped at ${MAX_AUDIT}).`;const body=clearNode($('audit-rows'));for(const a of shown){const tr=make('tr');for(const value of [formatTime(a.at),`${a.provider||'local'} / ${a.op}`,a.status,a.requestId?.slice(0,8)||'—',a.model||'—',a.latencyMs==null?'unknown':a.latencyMs+' ms',a.usage?`${a.usage.total_tokens===null?'unknown':a.usage.total_tokens} tokens · ${a.usage.source}`:'unknown'])tr.append(make('td',value==='failed'?'bad':'',value));body.append(tr);}if(!events.length){const tr=make('tr'),td=make('td','','No activity recorded.');td.colSpan=7;tr.append(td);body.append(tr);}}
  function flowStages(){const entered=$('workflow-stages').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);return entered.length?entered:FLOW_TEMPLATES[$('workflow-template').value]||FLOW_TEMPLATES.research;}
@@ -42,7 +45,7 @@ export function createWorkbench(ctx){
   });
   if(!givenPlan){
    try{
-    const plan=compileWorkflowPlan($('workflow-stages').value||FLOW_TEMPLATES[$('workflow-template').value].join('\n'),$('workflow-route').value,ctx.vault.list().map(x=>x.id));
+    const plan=compileWorkflowPlan($('workflow-stages').value||FLOW_TEMPLATES[$('workflow-template').value].join('\n'),$('workflow-route').value,availableRouteIds());
     $('workflow-estimate').textContent='Validated '+plan.length+' stages, at most '+plan.length+' authorized model calls: '+plan.map(x=>x.route).join(' → ')+'. Conditions may skip a call.';
    }catch(e){$('workflow-estimate').textContent='Plan check: '+errorText(e);}
   }
@@ -75,8 +78,8 @@ export function createWorkbench(ctx){
      $('workflow-results').textContent=workflowText(run)||'Running authorized stages…';
     },
     callStage:async(stage,prompt,signal)=>{
-     const cred=ctx.vault.get(stage.route);
-     if(!cred)throw Error('Route '+stage.route+' requires an unlocked key.');
+     const cred=ctx.credentialFor(stage.route);
+     if(!cred)throw Error('Route '+stage.route+' requires a connected key.');
      ctx.audit('inference',stage.route,'requested');
      try{
       const answer=await ctx.callProvider(stage.route,cred,[{role:'user',content:prompt}],{signal,maxOutputTokens:state().preferences.maxOutputTokens??512});
@@ -97,7 +100,7 @@ export function createWorkbench(ctx){
   const goal=$('workflow-goal').value.trim(),template=$('workflow-template').value,provider=$('workflow-route').value;
   if(!goal)return ctx.toast('Enter a task goal.',true);
   let plan;
-  try{plan=compileWorkflowPlan($('workflow-stages').value||FLOW_TEMPLATES[template].join('\n'),provider,ctx.vault.list().map(x=>x.id));}
+  try{plan=compileWorkflowPlan($('workflow-stages').value||FLOW_TEMPLATES[template].join('\n'),provider,availableRouteIds());}
   catch(e){return ctx.toast(errorText(e),true);}
   const result={id:uid('workflow'),at:now(),provider,template,goal,status:'running',steps:[],plan,inFlightStage:null};
   state().workflows.unshift(result);state().workflows=state().workflows.slice(0,40);
@@ -110,7 +113,7 @@ export function createWorkbench(ctx){
   if(!result)return ctx.toast('No paused workflow to resume.',true);
   if(!validateSavedWorkflowPlan(result.plan))return ctx.toast('Saved plan integrity check failed.',true);
   const retryIndex=(result.status==='failed'&&result.steps.at(-1)?.status==='failed')?result.steps.length-1:result.steps.length;
-  if(result.plan.slice(retryIndex).some(s=>!ctx.vault.get(s.route)))return ctx.toast('Unlock the required saved model routes before resuming.',true);
+  if(result.plan.slice(retryIndex).some(s=>!ctx.credentialFor(s.route)))return ctx.toast('Connect the required saved model routes before resuming.',true);
   if(!confirm('Resume '+(result.plan.length-retryIndex)+' remaining stage(s)? An interrupted request may already have consumed quota and may be reissued. Resume is manual only; no paid fallback.'))return;
   await runWorkflowCheckpoint(result);
  }
