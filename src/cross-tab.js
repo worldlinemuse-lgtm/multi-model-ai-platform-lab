@@ -23,7 +23,11 @@
 // - The boot recovery guard stays ahead of this logic: a tab in recovery
 //   mode never reaches a checked write, so a revision check can never
 //   unblock overwriting a preserved unreadable workspace.
-export const CROSS_TAB_CHANNEL = 'mm-studio-cross-tab';
+// Lab-namespaced: BroadcastChannel is origin-scoped and lab + production
+// share worldlinemuse-lgtm.github.io, so the shared name let each site's
+// workspace-saved / vault-saved warnings fire in the other site's tabs.
+// Production keeps 'mm-studio-cross-tab'; do not copy this name across.
+export const CROSS_TAB_CHANNEL = 'mm-studio-lab-cross-tab';
 export function revisionOf(state) {
   return state && Number.isSafeInteger(state.revision) && state.revision >= 0 ? state.revision : 0;
 }
