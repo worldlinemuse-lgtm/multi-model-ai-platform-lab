@@ -14,7 +14,7 @@ If that URL does not open the studio, follow [GitHub Pages setup](docs/DEPLOYMEN
 python -m http.server 8000
 ```
 
-Then open `http://localhost:8000`. It requires no npm build command. For code checks, use supported Node 22+ (CI tests with Node 24) and run `npm test`.
+Then open `http://localhost:8000`. It requires no npm build command. For code checks, use supported Node 22+ (CI tests with Node 24). First run `npm run setup` once (installs observability deps and builds the OTel browser bundles the tests import), then `npm test`.
 
 ## Getting started
 
